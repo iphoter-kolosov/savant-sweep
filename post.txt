@@ -1,0 +1,1 @@
+@subquadratic Savant Sweep: whole-repo reads, 333 jobs, ~185M tokens, 2,737/2,887 cited quotes verified char-by-char across 32 repos. github.com/iphoter-kolosov/savant-sweep #BuiltWithSavant #contest

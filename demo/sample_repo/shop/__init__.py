@@ -1,0 +1,1 @@
+"""Tiny demo shop."""

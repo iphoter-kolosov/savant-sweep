@@ -1,0 +1,17 @@
+{
+ "model": "subq-savant-1.4",
+ "choices": [
+  {
+   "message": {
+    "role": "assistant",
+    "content": "{\"answer\": \"Three cross-file defects: float currency maths, a webhook that is not idempotent, and an invoice endpoint without an ownership check.\", \"findings\": [{\"claim\": \"Order total uses float arithmetic with round() on a float subtotal; currency should be integer minor units or Decimal.\", \"path\": \"shop/orders.py\", \"line\": 18, \"quote\": \"return round(subtotal * VAT, 2) + SHIPPING_FEE\"}, {\"claim\": \"Webhook calls mark_paid on every delivery; mark_paid does `paid +=`, so a repeated delivery double-counts the payment (needs an event id check).\", \"path\": \"shop/webhooks.py\", \"line\": 14, \"quote\": \"order.mark_paid(event[\\\"amount\\\"])\"}, {\"claim\": \"Invoice handler loads an order by id from the request without comparing order.owner_id to the caller.\", \"path\": \"shop/api.py\", \"line\": 9, \"quote\": \"order  =  DB.orders[int(request[\\\"order_id\\\"])]\"}, {\"claim\": \"Webhook already deduplicates by event id.\", \"path\": \"shop/webhooks.py\", \"line\": 9, \"quote\": \"if event[\\\"id\\\"] in seen_events: return\"}]}"
+   },
+   "finish_reason": "stop"
+  }
+ ],
+ "usage": {
+  "prompt_tokens": 520,
+  "completion_tokens": 190
+ },
+ "_note": "Hand-shaped sample in the real answer format: one verified, one moved line, one fuzzy, one hallucinated quote."
+}
