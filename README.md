@@ -81,9 +81,12 @@ Three anonymized examples (all quotes verified against source before we looked a
 
 1. **Order edit collapses the total.** An order-edit endpoint rewrote line items using a field that the order-total hook does not
    read; after an edit, the total fell to the shipping fee alone. Needs the endpoint *and* the hook in one context.
-2. **Repeated callback, repeated side effect.** A payment callback had no event-id check or unique constraint, and the model it
-   updated was additive, so a provider retry would credit and email twice.
-3. **Float in a price path.** A price calculation applied VAT and rounded on a float, in a function whose callers lived in other modules and compared the result for equality; found by reading callers and callee together.
+2. **Two invoices for one payment.** Invoice issuance was check-then-act on an empty invoice number with no lock; the payment
+   provider's notification and the return flow could both see it empty and issue two invoices for one paid order. Needs the
+   payment callback, the settlement function and the invoicing gateway in one context.
+3. **Contact form that silently loses every lead.** The server action required a captcha token, but the form component never
+   rendered the captcha widget; with the captcha key configured, every inquiry was rejected before it was saved. The bug lives
+   in the gap between two files that a chunked read never sees together.
 
 ## Quickstart
 
