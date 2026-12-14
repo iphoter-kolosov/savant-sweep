@@ -1,0 +1,28 @@
+# GitHub Actions: whole-repo Savant read on every push to main; trusted findings land in Code scanning.
+# Needs a repository secret SUBQ_API_KEY. One request per run (~$0.10 per 1M input tokens).
+name: savant-sweep
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Whole-repo read, quotes verified
+        env:
+          SUBQ_API_KEY: ${{ secrets.SUBQ_API_KEY }}
+        run: |
+          curl -sSLo sweep.py https://raw.githubusercontent.com/iphoter-kolosov/savant-sweep/main/sweep.py
+          python sweep.py read "Find concrete defects that can lose money, orders or data. Cite the exact line." . --out sweep-out
+          python sweep.py sarif --findings sweep-out/findings.json --out sweep.sarif
+      - uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: sweep.sarif

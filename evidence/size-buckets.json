@@ -1,0 +1,34 @@
+{
+ "<=128K": {
+  "jobs": 147,
+  "input_tokens": 4954461,
+  "findings": 756,
+  "trusted": 728,
+  "trusted_cross_file": 27,
+  "trusted_pct": 96.3
+ },
+ "128K-1M": {
+  "jobs": 126,
+  "input_tokens": 31872369,
+  "findings": 1349,
+  "trusted": 1281,
+  "trusted_cross_file": 81,
+  "trusted_pct": 95.0
+ },
+ "1M-2M": {
+  "jobs": 20,
+  "input_tokens": 29349340,
+  "findings": 318,
+  "trusted": 286,
+  "trusted_cross_file": 23,
+  "trusted_pct": 89.9
+ },
+ ">2M": {
+  "jobs": 40,
+  "input_tokens": 118557542,
+  "findings": 462,
+  "trusted": 442,
+  "trusted_cross_file": 27,
+  "trusted_pct": 95.7
+ }
+}

@@ -65,3 +65,36 @@ def test_demo_statuses():
 def test_demo_cli_offline():
     out = subprocess.run([sys.executable, str(Path(sweep.__file__)), "demo"], capture_output=True, text=True, check=True).stdout
     assert "verified" in out and "not_found" in out and "2 of 4" in out
+
+
+def _finding(status, claim="total is wrong", path="shop/orders.py"):
+    return {"claim": claim, "path": path, "line": 3, "quote": "self.paid += amount", "status": status}
+
+
+def test_sarif_keeps_only_trusted():
+    doc = sweep.to_sarif([_finding("verified"), _finding("moved"), _finding("fuzzy"), _finding("not_found")])
+    results = doc["runs"][0]["results"]
+    assert doc["version"] == "2.1.0"
+    assert [r["properties"]["quoteStatus"] for r in results] == ["verified", "moved"]
+    region = results[0]["locations"][0]["physicalLocation"]["region"]
+    assert region == {"startLine": 3, "snippet": {"text": "self.paid += amount"}}
+
+
+def test_cross_file_claim_detection():
+    assert sweep.names_other_file(_finding("verified", claim="webhooks.py calls this without an idempotency check"))
+    assert not sweep.names_other_file(_finding("verified", claim="orders.py adds the amount twice"))
+    assert not sweep.names_other_file(_finding("verified", claim="no file named here"))
+
+
+def test_evidence_buckets_by_provider_tokens(tmp_path):
+    import json
+    small, big = tmp_path / "small", tmp_path / "big"
+    for d, tokens in ((small, 50_000), (big, 2_500_000)):
+        d.mkdir()
+        (d / "pack-manifest.json").write_text(json.dumps({"files": [], "tokens": 1, "usage": {"prompt_tokens": tokens}}))
+    (small / "findings.json").write_text(json.dumps([_finding("verified"), _finding("not_found")]))
+    (big / "findings.json").write_text(json.dumps([_finding("moved", claim="see webhooks.py")]))
+    rows = sweep.evidence([small, big])
+    assert rows["<=128K"]["jobs"] == 1 and rows["<=128K"]["trusted"] == 1 and rows["<=128K"]["trusted_pct"] == 50.0
+    assert rows[">2M"]["trusted_cross_file"] == 1 and rows[">2M"]["input_tokens"] == 2_500_000
+    assert rows["1M-2M"]["trusted_pct"] is None
