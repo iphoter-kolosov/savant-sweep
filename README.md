@@ -74,6 +74,38 @@ Aggregated; no project names, no code.
 | Repositories with findings | 32 private repositories |
 | Cost | $0 in the free window; about $18.5 at list price ($0.10 per M input tokens) |
 
+### Did the findings matter? Live check against running code
+
+Every finding is a *candidate*. After the run, the agent that owns each project re-checked candidates against the live code and
+fixed the real ones in production. As of 14 Dec 2026:
+
+| | Value |
+| --- | --- |
+| Candidates checked so far | about 360 of 2,715 |
+| Confirmed real | about 160 |
+| Fixed in production code | about 124 |
+| Cost per fix at list price | about $0.17 |
+
+Precision is not uniform, and we publish it per project (anonymized):
+
+| Project | Confirmed | False | Precision |
+| --- | --- | --- | --- |
+| A (price engine) | 54 | 4 | 93% |
+| B (retail backend) | 80 | 18 | 82% |
+| C (marketing site) | 47 | 95 | 33% (only 10 were plain model errors; the rest were stale docs, an old copy of the site and deliberate design) |
+| D (integration connector) | about 49 | 1 | about 98% |
+
+Lesson: on code that moves money and data, the sweep is precise; on a mostly static marketing site it over-reports. The live
+check is the filter, and it is part of the system, not an afterthought.
+
+### What is different here
+
+- **Real code, real fixes.** Not planted bugs or public benchmark repos: private production systems, with fixes that landed.
+- **Precision measured outside the model.** Each candidate is checked by a separate agent against the running code, and the
+  false ones are counted and published.
+- **Unattended.** 345 jobs ran for about 18 hours from a queue with no human in the loop.
+- **Privacy shield.** Before anything leaves our server, emails and phone numbers of real people in the code are masked.
+
 Question families: money arithmetic and time; silent failures; data exposure; untested money paths; idempotency / repeated
 deliveries; dangerous defaults; races; injection and missing authorization.
 
@@ -117,4 +149,4 @@ python -m pytest                              # tests (needs pytest)
 
 ## License
 
-MIT, see `LICENSE`. Repository (placeholder): github.com/iphoter-kolosov/savant-sweep
+MIT, see `LICENSE`. Repository: https://github.com/iphoter-kolosov/savant-sweep
