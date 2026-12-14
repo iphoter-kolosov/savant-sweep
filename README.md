@@ -83,8 +83,7 @@ Three anonymized examples (all quotes verified against source before we looked a
    read; after an edit, the total fell to the shipping fee alone. Needs the endpoint *and* the hook in one context.
 2. **Repeated callback, repeated side effect.** A payment callback had no event-id check or unique constraint, and the model it
    updated was additive, so a provider retry would credit and email twice.
-3. **Float in a price path.** A price calculation did the rounding on a float after the VAT multiplication, while the reporting
-   module elsewhere summed the rounded values, so totals drifted by cents.
+3. **Float in a price path.** A price calculation applied VAT and rounded on a float, in a function whose callers lived in other modules and compared the result for equality; found by reading callers and callee together.
 
 ## Quickstart
 
