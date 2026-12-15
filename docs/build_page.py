@@ -48,20 +48,20 @@ def bars(buckets: dict) -> str:
 def ablation_html() -> str:
     """Paid ablation, 15 Dec 2026: one request vs 128K chunks on open repos (evidence/ablation-128k.json)."""
     data = json.loads((ROOT / "evidence" / "ablation-128k.json").read_text("utf-8"))
-    runs = [r for r in data["runs"] if "span" in r]
+    runs = [r for r in data["runs"] if "span" in r and "rag" in r]
     rows = "".join(
-        f"<tr><td>{html_escape(r['repo'].split(' ')[0])}</td><td>{r['whole']['trusted']} / {r['chunks']['trusted']}</td>"
-        f"<td>{r['span']['whole_links_across_chunks']} / {r['span']['of_them_found_by_chunks']}</td>"
-        f"<td>{round(r['whole']['seconds'] / 60)} / {round(r['chunks']['seconds'] / 60)} min</td>"
-        f"<td>${r['whole']['cost_usd']:.3f} / ${r['chunks']['cost_usd']:.3f}</td></tr>" for r in runs)
-    across = sum(r["span"]["whole_links_across_chunks"] for r in runs)
-    only = across - sum(r["span"]["of_them_found_by_chunks"] for r in runs)
-    return ("<p class=\"lead\">Paid ablation on open repos (0.35-0.5M tokens): same question, same verifier, one request vs "
-            f"128K chunks. Same cost and precision; chunks list more single-file items. Of {across} verified links between "
-            f"files in different chunks, {only} were found only by reading both files at once, and one request was 4-5x "
-            "faster. Larger corpora were not part of this ablation.</p>"
-            "<div class=\"card\"><table><tr><th>Repo</th><th>Verified findings (one / chunks)</th>"
-            "<th>Links across chunks (one read / chunks found)</th><th>Time</th><th>Cost</th></tr>"
+        f"<tr><td>{html_escape(r['repo'].split(' ')[0])}</td><td>{r['span']['whole_links']}</td>"
+        f"<td>{r['span']['of_whole_links_found_by_rag']}</td>"
+        f"<td>{r['chunks']['trusted_cross_file']} ({r['chunks']['requests']} requests, {round(r['chunks']['seconds'] / 60)} min)</td>"
+        f"<td>{round(r['whole']['seconds'] / 60)} min, ${r['whole']['cost_usd']:.3f}</td></tr>" for r in runs)
+    links = sum(r["span"]["whole_links"] for r in runs)
+    by_rag = sum(r["span"]["of_whole_links_found_by_rag"] for r in runs)
+    return ("<p class=\"lead\">Paid ablation on open repos (0.35-0.5M tokens), same question and verifier. A 128K retrieval "
+            f"reader (BM25 picks the files, one request) recovered <b>{by_rag} of {links}</b> cross-file defects the whole-repo "
+            f"read verified ({round(100 * by_rag / links)}%). Asking every 128K chunk catches up on most of them, at 3-4 requests "
+            "and 4-5x the time. Larger corpora were not part of this ablation.</p>"
+            "<div class=\"card\"><table><tr><th>Repo</th><th>Cross-file defects, whole repo</th>"
+            "<th>Of them found by 128K retrieval</th><th>Every chunk asked (cross-file)</th><th>Whole repo</th></tr>"
             f"{rows}</table></div>"
             "<p class=\"file\">Reproduce: <code>python ablate.py run</code> · data: <a href=\"https://github.com/"
             "iphoter-kolosov/savant-sweep/blob/main/evidence/ablation-128k.json\">evidence/ablation-128k.json</a></p>")

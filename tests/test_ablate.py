@@ -53,7 +53,7 @@ def test_table():
     m = {"requests": 1, "input_tokens": 1234, "seconds": 2.0, "findings": 3, "trusted": 2, "trusted_pct": 66.7,
          "trusted_cross_file": 1, "cost_usd": 0.0001}
     out = ablate.table([{"repo": "r", "chunk_tokens": 128_000, "whole": m, "chunks": m}])
-    assert "| r | one request | 1 | 1,234 |" in out and "128K chunks" in out
+    assert "| r | whole repo, one request | 1 | 1,234 |" in out and "every 128K chunk asked" in out and "BM25" not in out
 
 
 def test_unseen_cross_file():
@@ -75,3 +75,10 @@ def test_span_links(tmp_path):
         (out / mode / "findings.json").write_text(json.dumps(found), encoding="utf-8")
     res = ablate.span_links(repo, "q", 2_500, out)  # each file needs its own chunk at this cap
     assert res["whole_links_across_chunks"] == 1 and res["of_them_found_by_chunks"] == 0
+
+
+def test_bm25_pick_prefers_relevant_files_and_respects_cap():
+    fs = [(f"noise{i}.py", ["x = 1"] * 200) for i in range(20)] + [("refund.py", ["def refund_amount(): pass"] * 5)]
+    picked = ablate.bm25_pick(fs, "where is refund_amount wrong", cap=1_200)
+    assert picked[0][0] == "refund.py"
+    assert ablate.prompt_for("where is refund_amount wrong", picked)[2] <= 1_200

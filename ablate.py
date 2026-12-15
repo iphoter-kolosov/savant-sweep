@@ -14,6 +14,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import time as clock
 from pathlib import Path
@@ -165,6 +166,52 @@ def cmd_run(a) -> int:
     return 0
 
 
+WORD_RX = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+
+
+def bm25_pick(files: list[tuple[str, list[str]]], question: str, cap: int, k1: float = 1.2, b: float = 0.75) -> list[tuple[str, list[str]]]:
+    """What a 128K retrieval reader sends: files ranked by BM25 against the question, taken until the budget is full."""
+    docs = [(name, lines, [w.lower() for w in WORD_RX.findall(name + " " + " ".join(lines))]) for name, lines in files]
+    avg = sum(len(d[2]) for d in docs) / max(len(docs), 1)
+    terms = {w.lower() for w in WORD_RX.findall(question)}
+    df = {t: sum(t in set(d[2]) for d in docs) for t in terms}
+    n = len(docs)
+
+    def score(words: list[str]) -> float:
+        total = 0.0
+        for t in terms:
+            tf = words.count(t)
+            if tf:
+                idf = math.log(1 + (n - df[t] + 0.5) / (df[t] + 0.5))
+                total += idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * len(words) / avg))
+        return total
+    ranked = sorted(docs, key=lambda d: score(d[2]), reverse=True)
+    overhead = math.ceil((len(sweep.SYSTEM) + len(f"Question: {question}\n\n")) / sweep.CHARS_PER_TOKEN)
+    picked, used = [], overhead
+    for name, lines, _ in ranked:
+        size = file_tokens(name, lines)
+        if used + size <= cap:
+            picked.append((name, lines))
+            used += size
+    return picked
+
+
+def cmd_rag(a) -> int:
+    path = Path(a.out) / "ablation.json"
+    res = json.loads(path.read_text("utf-8"))
+    files = repo_files(Path(a.repo).resolve())
+    picked = bm25_pick(files, res["question"], res["chunk_tokens"])
+    key = os.environ.get("SUBQ_API_KEY", "").strip() or (read_env_key(Path(a.env_file)) if a.env_file else "")
+    if not key:
+        print("SUBQ_API_KEY is not set (environment or --env-file).", file=sys.stderr)
+        return 2
+    res["rag"] = run_mode([picked], res["question"], key, Path(a.out) / "rag")
+    res["rag"]["files_read"] = f"{len(picked)} of {len(files)}"
+    path.write_text(json.dumps(res, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(json.dumps(res["rag"]))
+    return 0
+
+
 def span_links(repo: Path, question: str, chunk_tokens: int, out: Path) -> dict:
     """Cross-file links the whole-repo read verified whose two files land in different 128K chunks: a chunked reader
     never holds both halves in one request. Also: how many of those the chunked run reported anyway."""
@@ -186,8 +233,13 @@ def span_links(repo: Path, question: str, chunk_tokens: int, out: Path) -> dict:
         if other_chunks and where.get(str(f.get("path"))) not in other_chunks:
             spanning.append(f)
     chunk_spots = {spot(f) for f in trusted("chunks")}
+    links = [f for f in trusted("whole") if sweep.names_other_file(f)]
+    extra = {}
+    if (out / "rag" / "findings.json").exists():
+        rag_spots = {spot(f) for f in trusted("rag")}
+        extra = {"whole_links": len(links), "of_whole_links_found_by_rag": sum(spot(f) in rag_spots for f in links)}
     return {"whole_links_across_chunks": len(spanning),
-            "of_them_found_by_chunks": sum(spot(f) in chunk_spots for f in spanning),
+            "of_them_found_by_chunks": sum(spot(f) in chunk_spots for f in spanning), **extra,
             "examples": [{"path": f.get("path"), "line": f.get("line"), "claim": str(f.get("claim", ""))[:240]} for f in spanning[:3]]}
 
 
@@ -204,7 +256,11 @@ def table(rows: list[dict]) -> str:
     head = "| repo | mode | requests | input tokens | trusted findings | cross-file | trusted % | $ | s |\n|---|---|---:|---:|---:|---:|---:|---:|---:|"
     lines = [head]
     for r in rows:
-        for mode, label in (("whole", "one request"), ("chunks", f"{r['chunk_tokens'] // 1000}K chunks")):
+        modes = (("whole", "whole repo, one request"), ("rag", f"BM25 retrieval to {r['chunk_tokens'] // 1000}K, one request"),
+                 ("chunks", f"every {r['chunk_tokens'] // 1000}K chunk asked"))
+        for mode, label in modes:
+            if mode not in r:
+                continue
             m = r[mode]
             pct = "–" if m["trusted_pct"] is None else f"{m['trusted_pct']}"
             lines.append(f"| {r['repo']} | {label} | {m['requests']} | {m['input_tokens']:,} | {m['trusted']} | "
@@ -233,6 +289,11 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--repo", required=True)
     sp.add_argument("--out", required=True)
     sp.set_defaults(fn=cmd_span)
+    rg = sub.add_parser("rag", help="add a BM25-retrieval 128K reader (one request) to a finished run")
+    rg.add_argument("--repo", required=True)
+    rg.add_argument("--out", required=True)
+    rg.add_argument("--env-file")
+    rg.set_defaults(fn=cmd_rag)
     t = sub.add_parser("table")
     t.add_argument("files", nargs="+")
     t.set_defaults(fn=cmd_table)

@@ -35,6 +35,8 @@
    "span": {
     "whole_links_across_chunks": 4,
     "of_them_found_by_chunks": 2,
+    "whole_links": 8,
+    "of_whole_links_found_by_rag": 2,
     "examples": [
      {
       "path": "docs/config.rst",
@@ -52,6 +54,18 @@
       "claim": "This says '--app src/hello' changes the working directory to 'src', but src/flask/cli.py's 'prepare_import' only inserts the parent directory into 'sys.path' and never calls 'os.chdir'."
      }
     ]
+   },
+   "rag": {
+    "requests": 1,
+    "input_tokens": 119071,
+    "seconds": 667.0,
+    "findings": 6,
+    "trusted": 6,
+    "trusted_pct": 100.0,
+    "trusted_cross_file": 1,
+    "cross_file_unseen": 0,
+    "cost_usd": 0.0119,
+    "files_read": "22 of 230"
    }
   },
   {
@@ -87,6 +101,8 @@
    "span": {
     "whole_links_across_chunks": 12,
     "of_them_found_by_chunks": 9,
+    "whole_links": 22,
+    "of_whole_links_found_by_rag": 8,
     "examples": [
      {
       "path": "docs/troubleshooting.md",
@@ -104,6 +120,18 @@
       "claim": "For params= this is false: httpx/_types.py:38 allows List[Tuple[...]] and httpx/_urls.py:438-444 handles it (tests/models/test_queryparams.py uses that form); only data= is Mapping-only."
      }
     ]
+   },
+   "rag": {
+    "requests": 1,
+    "input_tokens": 124431,
+    "seconds": 266.6,
+    "findings": 12,
+    "trusted": 11,
+    "trusted_pct": 91.7,
+    "trusted_cross_file": 7,
+    "cross_file_unseen": 0,
+    "cost_usd": 0.0124,
+    "files_read": "36 of 115"
    }
   },
   {
