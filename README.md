@@ -83,7 +83,7 @@ What this shows, without spin:
 - **Exhaustive chunking is the expensive way to catch up.** It lists more single-file items (four answers return more lines
   than one) at the same token cost and precision, but takes 3-4 requests, 4-5x the wall clock, and merge logic.
 - **No invented links in chunk mode.** Every cross-file claim the chunks made names a file that was in the same chunk.
-- **This is the small end, and we say so.** These repos are 0.35-0.5M tokens, 3-4 chunks. Our audit corpora run
+- **This is the small end, and we say so.** Two repos (a third, click, was dropped: its chunk run stalled at the API for 2 hours). These repos are 0.35-0.5M tokens, 3-4 chunks. Our audit corpora run
   1-3.5M tokens (10-30 chunks); this ablation did not measure them.
 
 Example the whole-repo read verified and the chunked run missed, flask: `docs/cli.rst:42` says `--app src/hello`
