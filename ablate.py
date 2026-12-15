@@ -17,10 +17,13 @@ import os
 import re
 import sys
 import time as clock
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import sweep
 
+RETRIES = 3
+RETRY_PAUSE_S = 120  # the API rate limit is per minute of tokens; give it two clean minutes
 PRICE_PER_M_INPUT = 0.10  # USD per 1M input tokens, SubQ Savant API list price after the free window (14.12.2026)
 
 
@@ -101,27 +104,40 @@ def metrics(findings: list[dict], requests: int, tokens: int, seconds: float) ->
             "cost_usd": round(tokens / 1e6 * PRICE_PER_M_INPUT, 4)}
 
 
-def run_mode(packs: list[list[tuple[str, list[str]]]], question: str, key: str, out: Path, ask=sweep.ask) -> dict:
+def run_mode(packs: list[list[tuple[str, list[str]]]], question: str, key: str, out: Path, ask=sweep.ask,
+             workers: int = 1) -> dict:
+    """Ask every pack (in parallel up to `workers`; well under the API's 250 requests/minute), verify each against its
+    own text, merge and de-duplicate."""
     out.mkdir(parents=True, exist_ok=True)
-    found: list[dict] = []
-    tokens = 0
     started = clock.monotonic()
-    for i, files in enumerate(packs):
-        prompt, sources, est = prompt_for(question, files)
-        try:
-            raw, usage = ask(prompt, key)
-        except sweep.APIError as e:  # a dropped stream is transient; one more try, then the run fails loudly
-            print(f"request {i} failed ({e}); retrying once", file=sys.stderr)
-            raw, usage = ask(prompt, key)
-        (out / f"answer-{i:02d}.raw.md").write_text(raw, encoding="utf-8")
-        tokens += (usage or {}).get("prompt_tokens") or est
+
+    def one(i: int) -> tuple[list[dict], int]:
+        prompt, sources, est = prompt_for(question, packs[i])
+        saved = out / f"answer-{i:02d}.raw.md"
+        if saved.exists():  # resume: a paid answer is re-verified, not bought again
+            raw, usage = saved.read_text(encoding="utf-8"), {}
+        else:
+            for attempt in range(1, RETRIES + 1):
+                try:
+                    raw, usage = ask(prompt, key)
+                    break
+                except sweep.APIError as e:  # dropped stream or a 429 streak: transient; after RETRIES the run fails loudly
+                    print(f"request {i} failed ({e}); attempt {attempt}/{RETRIES}", file=sys.stderr)
+                    if attempt == RETRIES:
+                        raise
+                    clock.sleep(RETRY_PAUSE_S)
+            saved.write_text(raw, encoding="utf-8")
         names = {Path(n).name for n in sources}
-        for f in sweep.verify(sweep.extract_answer(raw)["findings"], sources):
+        found = sweep.verify(sweep.extract_answer(raw)["findings"], sources)
+        for f in found:
             f["_unseen"] = unseen_cross_file(f, names)
-            found.append(f)
-    found = dedupe(found)
+        return found, (usage or {}).get("prompt_tokens") or est
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        results = list(pool.map(one, range(len(packs))))
+    found = dedupe([f for fs, _ in results for f in fs])
     (out / "findings.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
-    return metrics(found, len(packs), tokens, clock.monotonic() - started)
+    return metrics(found, len(packs), sum(t for _, t in results), clock.monotonic() - started)
 
 
 def read_env_key(path: Path) -> str:
@@ -157,8 +173,11 @@ def cmd_run(a) -> int:
         return 2
     out = Path(a.out)
     res = {"repo": a.label or repo.name, "question": a.question, "chunk_tokens": a.chunk_tokens, "files": len(files),
-           "whole": run_mode(whole, a.question, key, out / "whole"),
-           "chunks": run_mode(chunks, a.question, key, out / "chunks")}
+           }
+    with ThreadPoolExecutor(max_workers=2) as pool:  # both modes at once: the comparison is per-mode, not shared
+        jobs = {"whole": pool.submit(run_mode, whole, a.question, key, out / "whole"),
+                "chunks": pool.submit(run_mode, chunks, a.question, key, out / "chunks", workers=a.workers)}
+        res.update({mode: job.result() for mode, job in jobs.items()})
     w, c = res["whole"], res["chunks"]
     res["delta"] = {k: round(w[k] - c[k], 4) for k in ("trusted", "trusted_cross_file", "cost_usd")}
     (out / "ablation.json").write_text(json.dumps(res, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -283,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--label")
     r.add_argument("--chunk-tokens", type=int, default=128_000)
     r.add_argument("--dry", action="store_true")
+    r.add_argument("--workers", type=int, default=1, help="chunk requests in flight at once")
     r.add_argument("--env-file", help="KEY=VALUE file holding SUBQ_API_KEY (used when the environment has none)")
     r.set_defaults(fn=cmd_run)
     sp = sub.add_parser("span", help="whole-repo links whose files fall into different chunks")

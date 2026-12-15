@@ -24,7 +24,7 @@ recovered only 10 of the 30 cross-file defects the whole-repo read verified (33%
 2. [`evidence/size-buckets.json`](evidence/size-buckets.json): our real run by input size, produced by
    `python sweep.py evidence --work ./sweep-work`. Below is why it proves long context matters.
 3. The precision table: how many findings were real when the owning agent checked them against live code.
-4. `python -m pytest`: 12 tests. [`examples/savant-sweep.yml`](examples/savant-sweep.yml) shows the GitHub Action: a whole-repo read on every push, with findings in Code scanning (SARIF).
+4. `python -m pytest`: 20 tests. [`examples/savant-sweep.yml`](examples/savant-sweep.yml) shows the GitHub Action: a whole-repo read on every push, with findings in Code scanning (SARIF).
 
 ```mermaid
 flowchart LR
