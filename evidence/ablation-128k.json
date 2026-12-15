@@ -1,0 +1,141 @@
+{
+ "date": "2026-12-15",
+ "price_per_m_input_usd": 0.1,
+ "runs": [
+  {
+   "repo": "flask (crossfile)",
+   "question": "Find concrete defects where two different files disagree: a caller passes arguments, units, types or defaults the callee does not expect; documentation or docstrings that contradict the code in another file; a constant or behaviour defined in one file and assumed differently elsewhere. Cite the exact line and name the other file.",
+   "chunk_tokens": 128000,
+   "files": 230,
+   "whole": {
+    "requests": 1,
+    "input_tokens": 511735,
+    "seconds": 942.7,
+    "findings": 11,
+    "trusted": 11,
+    "trusted_pct": 100.0,
+    "trusted_cross_file": 8,
+    "cost_usd": 0.0512
+   },
+   "chunks": {
+    "requests": 4,
+    "input_tokens": 512320,
+    "seconds": 4442.2,
+    "findings": 31,
+    "trusted": 31,
+    "trusted_pct": 100.0,
+    "trusted_cross_file": 10,
+    "cost_usd": 0.0512
+   },
+   "delta": {
+    "trusted": -20,
+    "trusted_cross_file": -2,
+    "cost_usd": 0.0
+   },
+   "span": {
+    "whole_links_across_chunks": 4,
+    "of_them_found_by_chunks": 2,
+    "examples": [
+     {
+      "path": "docs/config.rst",
+      "line": 346,
+      "claim": "This refers to 'Request.max_form_memory_parts', but src/flask/wrappers.py defines 'max_form_memory_size'; there is no 'max_form_memory_parts' attribute."
+     },
+     {
+      "path": "docs/api.rst",
+      "line": 304,
+      "claim": "This says 'app_ctx' is only available in a request context, but src/flask/globals.py defines it from the app-context variable '_cv_app'; docs/appcontext.rst also says an app context provides 'current_app' and 'g'."
+     },
+     {
+      "path": "docs/cli.rst",
+      "line": 42,
+      "claim": "This says '--app src/hello' changes the working directory to 'src', but src/flask/cli.py's 'prepare_import' only inserts the parent directory into 'sys.path' and never calls 'os.chdir'."
+     }
+    ]
+   }
+  },
+  {
+   "repo": "httpx (crossfile)",
+   "question": "Find concrete defects where two different files disagree: a caller passes arguments, units, types or defaults the callee does not expect; documentation or docstrings that contradict the code in another file; a constant or behaviour defined in one file and assumed differently elsewhere. Cite the exact line and name the other file.",
+   "chunk_tokens": 128000,
+   "files": 115,
+   "whole": {
+    "requests": 1,
+    "input_tokens": 353211,
+    "seconds": 1000.5,
+    "findings": 25,
+    "trusted": 24,
+    "trusted_pct": 96.0,
+    "trusted_cross_file": 22,
+    "cost_usd": 0.0353
+   },
+   "chunks": {
+    "requests": 3,
+    "input_tokens": 353601,
+    "seconds": 4355.4,
+    "findings": 26,
+    "trusted": 25,
+    "trusted_pct": 96.2,
+    "trusted_cross_file": 19,
+    "cost_usd": 0.0354
+   },
+   "delta": {
+    "trusted": -1,
+    "trusted_cross_file": 3,
+    "cost_usd": -0.0001
+   },
+   "span": {
+    "whole_links_across_chunks": 12,
+    "of_them_found_by_chunks": 9,
+    "examples": [
+     {
+      "path": "docs/troubleshooting.md",
+      "line": 63,
+      "claim": "Says HTTPS proxies are unsupported, but httpx/_transports/default.py:168 handles 'https' proxy schemes (with proxy_ssl_context) and CHANGELOG.md:118 records HTTPS proxy support."
+     },
+     {
+      "path": "docs/compatibility.md",
+      "line": 101,
+      "claim": "Says response decoding guesses with charset_normalizer, but httpx/_models.py:667-671 uses default_encoding (default 'utf-8') and CHANGELOG.md:205 says utf-8 replaced charset-normalizer."
+     },
+     {
+      "path": "docs/compatibility.md",
+      "line": 220,
+      "claim": "For params= this is false: httpx/_types.py:38 allows List[Tuple[...]] and httpx/_urls.py:438-444 handles it (tests/models/test_queryparams.py uses that form); only data= is Mapping-only."
+     }
+    ]
+   }
+  },
+  {
+   "repo": "httpx (silent)",
+   "question": "Find places where a failure is swallowed so that work silently stops: empty except/catch, errors logged but the caller told success, retries that give up without alert, lost background-job exceptions. Cite the exact line and say what is lost.",
+   "chunk_tokens": 128000,
+   "files": 115,
+   "whole": {
+    "requests": 1,
+    "input_tokens": 353199,
+    "seconds": 98.1,
+    "findings": 5,
+    "trusted": 5,
+    "trusted_pct": 100.0,
+    "trusted_cross_file": 0,
+    "cost_usd": 0.0353
+   },
+   "chunks": {
+    "requests": 3,
+    "input_tokens": 353565,
+    "seconds": 297.3,
+    "findings": 9,
+    "trusted": 9,
+    "trusted_pct": 100.0,
+    "trusted_cross_file": 0,
+    "cost_usd": 0.0354
+   },
+   "delta": {
+    "trusted": -4,
+    "trusted_cross_file": 0,
+    "cost_usd": -0.0001
+   }
+  }
+ ]
+}

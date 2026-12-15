@@ -54,8 +54,35 @@ Measured on our run. Buckets use the provider's own `prompt_tokens`:
   twice" only exists in the combination. A chunked reader that sees one half has no reason to retrieve the other.
   The real findings below are of the same kind.
 
-We did not run a paid chunked-RAG ablation. Our evidence is the size split above plus fixes confirmed in production. The
-cross-file share is a lower bound: 158 verified claims explicitly name a second source file.
+### Ablation: one request vs 128K chunks (paid, 15 Dec 2026)
+
+Same open-source repo, same question ("where do two files disagree?"), same verifier, same price per token.
+Chunk mode is what a 128K reader does: ask every chunk, verify against that chunk, merge. Reproduce with
+`python ablate.py run --repo <dir> --question "..." --out <dir>` and `python ablate.py span ...`.
+Raw numbers: [`evidence/ablation-128k.json`](evidence/ablation-128k.json).
+
+<!-- ablation:start -->
+| repo | mode | requests | input tokens | trusted findings | cross-file | trusted % | $ | s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| flask (crossfile) | one request | 1 | 511,735 | 11 | 8 | 100.0 | 0.051 | 942.7 |
+| flask (crossfile) | 128K chunks | 4 | 512,320 | 31 | 10 | 100.0 | 0.051 | 4442.2 |
+| httpx (crossfile) | one request | 1 | 353,211 | 24 | 22 | 96.0 | 0.035 | 1000.5 |
+| httpx (crossfile) | 128K chunks | 3 | 353,601 | 25 | 19 | 96.2 | 0.035 | 4355.4 |
+<!-- ablation:end -->
+
+What this shows, without spin:
+
+- **Chunks list more single-file items.** Four answers return more lines than one (flask: 31 vs 11). Precision is equal
+  (96-100% of quotes verified in both modes), and the cost is identical because the same tokens are read.
+- **16 cross-file links verified by the whole-repo read join files that fall into different 128K chunks (flask, httpx). The chunked run still reported 11 of them from one side; 5 were found only by reading both files in one request.**
+- **One request is 4-5x faster end to end** (wall clock, sequential chunks) and needs no retrieval or merge logic.
+- **No invented links in chunk mode.** Every cross-file claim the chunks made names a file that was in the same chunk.
+- **This is the small end, and we say so.** These repos are 0.35-0.5M tokens, 3-4 chunks. Our audit corpora run
+  1-3.5M tokens (10-30 chunks); we expect more links to cross chunk boundaries there, but this ablation did not measure it.
+
+Example the whole-repo read verified and the chunked run missed, flask: `docs/cli.rst:42` says `--app src/hello`
+"sets the current working directory to `src`", while `src/flask/cli.py` (`prepare_import`) only inserts the path into
+`sys.path` and never calls `os.chdir`. The doc and the code sit in different chunks.
 
 ## Did the findings matter? Live check against running code
 

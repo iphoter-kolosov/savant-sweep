@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Does the long window matter? Same repo, same question, same verifier: one whole-repo request vs 128K chunks.
+
+  python ablate.py run --repo <dir> --question "..." --out <dir> [--chunk-tokens 128000] [--dry]
+  python ablate.py table <ablation.json>...
+
+Chunk mode is what a 128K reader (most RAG/chunked agents) can do: every chunk is asked the same question,
+findings are verified against that chunk's own text, then merged and de-duplicated. A finding that needs two
+files in different chunks is out of its reach by construction; the numbers show how often that matters.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+import time as clock
+from pathlib import Path
+
+import sweep
+
+PRICE_PER_M_INPUT = 0.10  # USD per 1M input tokens, SubQ Savant API list price after the free window (14.12.2026)
+
+
+def file_tokens(name: str, lines: list[str]) -> int:
+    """Estimated tokens one file adds to a pack — same formatting as sweep.build_pack."""
+    chars = len(f"===== FILE: {name} =====\n") + sum(len(f"{n}| {line}\n") for n, line in enumerate(lines, 1))
+    return math.ceil(chars / sweep.CHARS_PER_TOKEN)
+
+
+def repo_files(repo: Path) -> list[tuple[str, list[str]]]:
+    out: list[tuple[str, list[str]]] = []
+    for path in sweep.candidates(repo):
+        lines = sweep.read_lines(path)
+        if lines is not None:
+            out.append((os.path.relpath(path, repo), lines))
+    return out
+
+
+def pack_chunks(files: list[tuple[str, list[str]]], question: str, cap: int) -> list[list[tuple[str, list[str]]]]:
+    """Greedy packing in repo order; every file lands in exactly one chunk. An oversized file is cut to fit."""
+    overhead = math.ceil((len(sweep.SYSTEM) + len(f"Question: {question}\n\n")) / sweep.CHARS_PER_TOKEN)
+    budget = cap - overhead
+    if budget < 1:
+        raise ValueError("chunk budget is smaller than the question and system prompt")
+    chunks: list[list[tuple[str, list[str]]]] = [[]]
+    used = 0
+    for name, lines in files:
+        size = file_tokens(name, lines)
+        if size > budget:  # cut from the end until it fits on its own
+            keep = len(lines)
+            while keep > 1 and file_tokens(name, lines[:keep]) > budget:
+                keep = keep * 9 // 10
+            lines, size = lines[:keep], file_tokens(name, lines[:keep])
+        if chunks[-1] and used + size > budget:
+            chunks.append([])
+            used = 0
+        chunks[-1].append((name, lines))
+        used += size
+    return [c for c in chunks if c]
+
+
+def prompt_for(question: str, files: list[tuple[str, list[str]]]) -> tuple[str, dict[str, list[str]], int]:
+    parts = [f"Question: {question}\n\n"]
+    for name, lines in files:
+        parts.append(f"===== FILE: {name} =====\n")
+        parts.extend(f"{n}| {line}\n" for n, line in enumerate(lines, 1))
+    text = "".join(parts)
+    return text, dict(files), math.ceil((len(sweep.SYSTEM) + len(text)) / sweep.CHARS_PER_TOKEN)
+
+
+def dedupe(findings: list[dict]) -> list[dict]:
+    seen: set[tuple[str, str]] = set()
+    out = []
+    for f in findings:
+        k = (str(f.get("path", "")), sweep.normalize(str(f.get("quote", ""))))
+        if k not in seen:
+            seen.add(k)
+            out.append(f)
+    return out
+
+
+def unseen_cross_file(finding: dict, seen: set[str]) -> bool:
+    """the claim names another file that was not in the same request — a link the model could not have read."""
+    own = Path(str(finding.get("path", ""))).name
+    named = {Path(p).name for p in sweep.SOURCE_PATH_RX.findall(str(finding.get("claim", "")))} - {own, ""}
+    return bool(named) and not (named & seen)
+
+
+def metrics(findings: list[dict], requests: int, tokens: int, seconds: float) -> dict:
+    trusted = [f for f in findings if f.get("status") in sweep.TRUSTED]
+    unseen = sum(bool(f.get("_unseen")) for f in trusted)
+    for f in findings:
+        f.pop("_unseen", None)
+    return {"requests": requests, "input_tokens": tokens, "seconds": round(seconds, 1), "findings": len(findings),
+            "trusted": len(trusted), "trusted_pct": round(100 * len(trusted) / len(findings), 1) if findings else None,
+            "trusted_cross_file": sum(sweep.names_other_file(f) for f in trusted),
+            "cross_file_unseen": unseen,
+            "cost_usd": round(tokens / 1e6 * PRICE_PER_M_INPUT, 4)}
+
+
+def run_mode(packs: list[list[tuple[str, list[str]]]], question: str, key: str, out: Path, ask=sweep.ask) -> dict:
+    out.mkdir(parents=True, exist_ok=True)
+    found: list[dict] = []
+    tokens = 0
+    started = clock.monotonic()
+    for i, files in enumerate(packs):
+        prompt, sources, est = prompt_for(question, files)
+        try:
+            raw, usage = ask(prompt, key)
+        except sweep.APIError as e:  # a dropped stream is transient; one more try, then the run fails loudly
+            print(f"request {i} failed ({e}); retrying once", file=sys.stderr)
+            raw, usage = ask(prompt, key)
+        (out / f"answer-{i:02d}.raw.md").write_text(raw, encoding="utf-8")
+        tokens += (usage or {}).get("prompt_tokens") or est
+        names = {Path(n).name for n in sources}
+        for f in sweep.verify(sweep.extract_answer(raw)["findings"], sources):
+            f["_unseen"] = unseen_cross_file(f, names)
+            found.append(f)
+    found = dedupe(found)
+    (out / "findings.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
+    return metrics(found, len(packs), tokens, clock.monotonic() - started)
+
+
+def read_env_key(path: Path) -> str:
+    """SUBQ_API_KEY from a KEY=VALUE file; the value is never printed."""
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        name, sep, value = line.strip().partition("=")
+        if sep and name.strip().removeprefix("export ").strip() == "SUBQ_API_KEY":
+            return value.strip().strip("'\"")
+    return ""
+
+
+def cmd_run(a) -> int:
+    repo = Path(a.repo).resolve()
+    files = repo_files(repo)
+    if not files:
+        print(f"no usable text files in {repo}", file=sys.stderr)
+        return 2
+    whole = [files]
+    chunks = pack_chunks(files, a.question, a.chunk_tokens)
+    whole_est = prompt_for(a.question, files)[2]
+    if whole_est > sweep.CORPUS_CAP_TOKENS:
+        print(f"{repo.name}: {whole_est} tokens is over one request ({sweep.CORPUS_CAP_TOKENS})", file=sys.stderr)
+        return 2
+    print(f"{repo.name}: {len(files)} files, whole ≈{whole_est} tokens in 1 request; "
+          f"chunks: {len(chunks)} × ≤{a.chunk_tokens}")
+    if a.dry:
+        return 0
+    key = os.environ.get("SUBQ_API_KEY", "").strip()
+    if not key and a.env_file:
+        key = read_env_key(Path(a.env_file))
+    if not key:
+        print("SUBQ_API_KEY is not set (environment or --env-file).", file=sys.stderr)
+        return 2
+    out = Path(a.out)
+    res = {"repo": a.label or repo.name, "question": a.question, "chunk_tokens": a.chunk_tokens, "files": len(files),
+           "whole": run_mode(whole, a.question, key, out / "whole"),
+           "chunks": run_mode(chunks, a.question, key, out / "chunks")}
+    w, c = res["whole"], res["chunks"]
+    res["delta"] = {k: round(w[k] - c[k], 4) for k in ("trusted", "trusted_cross_file", "cost_usd")}
+    (out / "ablation.json").write_text(json.dumps(res, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(table([res]))
+    return 0
+
+
+def span_links(repo: Path, question: str, chunk_tokens: int, out: Path) -> dict:
+    """Cross-file links the whole-repo read verified whose two files land in different 128K chunks: a chunked reader
+    never holds both halves in one request. Also: how many of those the chunked run reported anyway."""
+    files = repo_files(repo)
+    where = {n: i for i, c in enumerate(pack_chunks(files, question, chunk_tokens)) for n, _ in c}
+    by_name: dict[str, set[int]] = {}
+    for n, i in where.items():
+        by_name.setdefault(Path(n).name, set()).add(i)
+
+    def trusted(mode: str) -> list[dict]:
+        return [f for f in json.loads((out / mode / "findings.json").read_text("utf-8")) if f.get("status") in sweep.TRUSTED]
+
+    def spot(f: dict) -> tuple[str, int]:
+        return str(f.get("path", "")), int(f.get("line") or 0) // 10
+    spanning = []
+    for f in trusted("whole"):
+        others = {Path(p).name for p in sweep.SOURCE_PATH_RX.findall(str(f.get("claim", "")))} - {Path(str(f.get("path"))).name}
+        other_chunks = set().union(*(by_name.get(o, set()) for o in others)) if others else set()
+        if other_chunks and where.get(str(f.get("path"))) not in other_chunks:
+            spanning.append(f)
+    chunk_spots = {spot(f) for f in trusted("chunks")}
+    return {"whole_links_across_chunks": len(spanning),
+            "of_them_found_by_chunks": sum(spot(f) in chunk_spots for f in spanning),
+            "examples": [{"path": f.get("path"), "line": f.get("line"), "claim": str(f.get("claim", ""))[:240]} for f in spanning[:3]]}
+
+
+def cmd_span(a) -> int:
+    path = Path(a.out) / "ablation.json"
+    res = json.loads(path.read_text("utf-8"))
+    res["span"] = span_links(Path(a.repo).resolve(), res["question"], res["chunk_tokens"], Path(a.out))
+    path.write_text(json.dumps(res, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(json.dumps({k: v for k, v in res["span"].items() if k != "examples"}))
+    return 0
+
+
+def table(rows: list[dict]) -> str:
+    head = "| repo | mode | requests | input tokens | trusted findings | cross-file | trusted % | $ | s |\n|---|---|---:|---:|---:|---:|---:|---:|---:|"
+    lines = [head]
+    for r in rows:
+        for mode, label in (("whole", "one request"), ("chunks", f"{r['chunk_tokens'] // 1000}K chunks")):
+            m = r[mode]
+            pct = "–" if m["trusted_pct"] is None else f"{m['trusted_pct']}"
+            lines.append(f"| {r['repo']} | {label} | {m['requests']} | {m['input_tokens']:,} | {m['trusted']} | "
+                         f"{m['trusted_cross_file']} | {pct} | {m['cost_usd']:.3f} | {m['seconds']} |")
+    return "\n".join(lines)
+
+
+def cmd_table(a) -> int:
+    print(table([json.loads(Path(p).read_text("utf-8")) for p in a.files]))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="op", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--repo", required=True)
+    r.add_argument("--question", required=True)
+    r.add_argument("--out", required=True)
+    r.add_argument("--label")
+    r.add_argument("--chunk-tokens", type=int, default=128_000)
+    r.add_argument("--dry", action="store_true")
+    r.add_argument("--env-file", help="KEY=VALUE file holding SUBQ_API_KEY (used when the environment has none)")
+    r.set_defaults(fn=cmd_run)
+    sp = sub.add_parser("span", help="whole-repo links whose files fall into different chunks")
+    sp.add_argument("--repo", required=True)
+    sp.add_argument("--out", required=True)
+    sp.set_defaults(fn=cmd_span)
+    t = sub.add_parser("table")
+    t.add_argument("files", nargs="+")
+    t.set_defaults(fn=cmd_table)
+    a = ap.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

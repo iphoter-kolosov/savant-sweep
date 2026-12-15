@@ -7,6 +7,7 @@ embedded demo files, with the same four statuses as sweep.py.
 from __future__ import annotations
 
 import json
+from html import escape as html_escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,6 +45,28 @@ def bars(buckets: dict) -> str:
     return "".join(parts)
 
 
+def ablation_html() -> str:
+    """Paid ablation, 15 Dec 2026: one request vs 128K chunks on open repos (evidence/ablation-128k.json)."""
+    data = json.loads((ROOT / "evidence" / "ablation-128k.json").read_text("utf-8"))
+    runs = [r for r in data["runs"] if "span" in r]
+    rows = "".join(
+        f"<tr><td>{html_escape(r['repo'].split(' ')[0])}</td><td>{r['whole']['trusted']} / {r['chunks']['trusted']}</td>"
+        f"<td>{r['span']['whole_links_across_chunks']} / {r['span']['of_them_found_by_chunks']}</td>"
+        f"<td>{round(r['whole']['seconds'] / 60)} / {round(r['chunks']['seconds'] / 60)} min</td>"
+        f"<td>${r['whole']['cost_usd']:.3f} / ${r['chunks']['cost_usd']:.3f}</td></tr>" for r in runs)
+    across = sum(r["span"]["whole_links_across_chunks"] for r in runs)
+    only = across - sum(r["span"]["of_them_found_by_chunks"] for r in runs)
+    return ("<p class=\"lead\">Paid ablation on open repos (0.35-0.5M tokens): same question, same verifier, one request vs "
+            f"128K chunks. Same cost and precision; chunks list more single-file items. Of {across} verified links between "
+            f"files in different chunks, {only} were found only by reading both files at once, and one request was 4-5x "
+            "faster. Larger corpora were not part of this ablation.</p>"
+            "<div class=\"card\"><table><tr><th>Repo</th><th>Verified findings (one / chunks)</th>"
+            "<th>Links across chunks (one read / chunks found)</th><th>Time</th><th>Cost</th></tr>"
+            f"{rows}</table></div>"
+            "<p class=\"file\">Reproduce: <code>python ablate.py run</code> · data: <a href=\"https://github.com/"
+            "iphoter-kolosov/savant-sweep/blob/main/evidence/ablation-128k.json\">evidence/ablation-128k.json</a></p>")
+
+
 def main() -> None:
     buckets = json.loads((ROOT / "evidence" / "size-buckets.json").read_text("utf-8"))
     big = [buckets[k] for k in ("1M-2M", ">2M")]
@@ -55,6 +78,7 @@ def main() -> None:
         "__BARS__": bars(buckets),
         "__BIG_REQ__": str(sum(r["jobs"] for r in big)),
         "__BIG_FIND__": f'{sum(r["trusted"] for r in big):,}',
+        "__ABLATION__": ablation_html(),
         "__BIG_SHARE__": f"{round(100 * big_tokens / total_tokens)}",
     }.items():
         html = html.replace(key, value)
@@ -105,6 +129,7 @@ table{border-collapse:collapse;width:100%;font-size:15px}td,th{border-bottom:1px
 <p class="lead">__BIG_SHARE__% of all tokens went into __BIG_REQ__ single requests larger than 1M tokens. Those requests alone produced __BIG_FIND__ verified findings, and quote accuracy above 2M tokens (95.7%) stays close to 96.3% below 128K (the 1M-2M bucket dips to 89.9%). A 128K chunked reader cannot even open half of these corpora in one piece.</p>
 <div class="card">__BARS__</div>
 <p class="file">Reproduce: <code>python sweep.py evidence --work ./sweep-work</code> · data: <a href="https://github.com/iphoter-kolosov/savant-sweep/blob/main/evidence/size-buckets.json">evidence/size-buckets.json</a></p>
+__ABLATION__
 
 <h2>Replay: the verifier runs in your browser</h2>
 <p class="lead">A recorded Savant answer on the demo shop. The double-credit bug needs two files at once: <code>webhooks.py</code> calls <code>mark_paid</code> on every delivery, and <code>orders.py</code> adds the amount. Click a finding: the page checks the quote against the file right now.</p>
